@@ -3,17 +3,52 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Emberwild — Gather by day. Survive the night.</title>
+<title>Emberwild — a survival game</title>
 <style>
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #10140f; }
-  #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
-  /* Read aloud, never shown: the status line screen readers announce. */
-  #status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: #10160e;
+    height: 100%;
+    font-family: system-ui, -apple-system, sans-serif;
+  }
+  body {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+  }
+  #game {
+    width: min(1280px, 96vw);
+    height: auto;
+    aspect-ratio: 1280 / 720;
+    background: #6f9a44;
+    border: 3px solid #2a4d24;
+    border-radius: 8px;
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55);
+    cursor: crosshair;
+    image-rendering: auto;
+  }
+  #status {
+    color: #d8e6c8;
+    font-size: 13px;
+    letter-spacing: 0.02em;
+    text-align: center;
+    max-width: 96vw;
+  }
+  #help {
+    color: #8fa883;
+    font-size: 12px;
+    text-align: center;
+    max-width: 96vw;
+  }
 </style>
 </head>
 <body>
-<canvas id="game" aria-label="Emberwild: gather wood, stone and berries by day, build a campfire, and survive the wolves at night"></canvas>
-<p id="status" role="status" aria-live="polite"></p>
+<canvas id="game" width="1280" height="720"></canvas>
+<div id="status">Emberwild is loading…</div>
+<div id="help">Emberwild — survive 3 nights in the ember woods. WASD move · Click / Space chop · E campfire · F trap · Q eat · P pause</div>
 <script type="module" src="./src/main.js"></script>
 </body>
 </html>
