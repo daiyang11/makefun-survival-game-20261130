@@ -1,168 +1,99 @@
-// The screenshot scenes behind ?shot=start|play|night|end. Each one plays the
-// real rules forward from a fresh world for a fixed number of steps, steered by
-// a simple autopilot, so the frame is what a real game looks like and the same
-// seed always gives the same frame.
+// Emberwild — deterministic screenshot scenes. Each ?shot= name builds the
+// same scene from the same seed every time: no wall-clock randomness, no
+// input, just the seeded world plus a fixed pose. main.js renders one frame
+// of the scene and sets window.__shotReady so the capture script can shoot.
+import { CONFIG } from './config.js';
+import { createWorld, startGame, setMessage, addFloater } from './world.js';
 
-import { CAMPFIRE, DAY, FIELD, PLAYER, STEP } from './config.js';
-import { SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
-
-const START_SECONDS = 5;
-const PLAY_LIMIT_SECONDS = 90;
-const NIGHT_SECONDS = 64;
-const END_LIMIT_SECONDS = 600;
-
-/** How close the pilot gets before it swings. */
-const REACH = 58;
-
-function dist(ax, ay, bx, by) {
-  return Math.hypot(ax - bx, ay - by);
+function placePlayerByTree(world) {
+  const p = world.player;
+  let best = null;
+  let bestDist = Infinity;
+  for (const tree of world.trees) {
+    const d = Math.hypot(tree.x - p.x, tree.y - p.y);
+    if (d < bestDist) {
+      best = tree;
+      bestDist = d;
+    }
+  }
+  if (!best) return null;
+  p.x = best.x - 52;
+  p.y = best.y + 18;
+  p.face = Math.atan2(best.y - p.y, best.x - p.x);
+  return best;
 }
 
-/**
- * One pilot decision for a step. Returns the controls the world step takes:
- * a move direction, an aim point, and which buttons are pressed.
- */
-function pilot(state) {
-  const p = state.player;
-  const inv = state.inventory;
-  const c = { moveX: 0, moveY: 0, swing: false, buildFire: false, buildSpike: false, eat: false };
-
-  // A wolf close by is always the first job: face it, close in, swing.
-  let wolf = null;
-  let wolfD = Infinity;
-  for (const w of state.wolves) {
-    const d = dist(p.x, p.y, w.x, w.y);
-    if (d < wolfD) { wolfD = d; wolf = w; }
+export function buildShot(name, seed) {
+  const world = createWorld(seed);
+  if (name === 'start') {
+    // Title over a fresh clearing, late afternoon, night never falls here.
+    world.clock = 46;
+    world.phase = 'title';
+    return world;
   }
-  if (wolf && wolfD < 150) {
-    c.aimX = wolf.x;
-    c.aimY = wolf.y;
-    if (wolfD > 62) {
-      c.moveX = (wolf.x - p.x) / wolfD;
-      c.moveY = (wolf.y - p.y) / wolfD;
-    }
-    if (wolfD < PLAYER.axeRange + 12) c.swing = true;
-    return c;
+  if (name === 'play') {
+    startGame(world);
+    world.clock = 24; // bright midday
+    world.inventory.wood = 6;
+    world.inventory.stone = 4;
+    world.inventory.berry = 3;
+    world.score = 24; // a morning's gathering, already banked
+    const tree = placePlayerByTree(world);
+    world.player.swingTimer = CONFIG.swingCooldown * 0.55;
+    world.player.swingAngle = world.player.face;
+    world.campfires.push({
+      x: world.player.x + 110,
+      y: world.player.y + 70,
+      born: world.clock,
+    });
+    if (tree) addFloater(world, tree.x, tree.y - 40, '+1 Wood', '#ffd27a');
+    addFloater(world, world.player.x + 40, world.player.y - 40, 'Campfire lit!', '#ffb347');
+    setMessage(world, 'Midday — chop, build, and eat before the wolves come.', 8);
+    return world;
   }
-
-  // Eat before starving.
-  if (p.hunger < 40 && (inv.meat > 0 || inv.berry > 0)) {
-    c.eat = true;
-    return c;
+  if (name === 'night') {
+    startGame(world);
+    world.day = 2;
+    world.clock = 79; // deep night
+    world.player.hp = 82;
+    world.player.hunger = 54;
+    world.inventory.wood = 2;
+    world.inventory.stone = 1;
+    world.inventory.berry = 4;
+    world.inventory.meat = 1;
+    world.score = 96;
+    world.wolvesDefeated = 1;
+    const p = world.player;
+    world.campfires.push({ x: p.x + 130, y: p.y + 60, born: world.clock });
+    world.traps.push({ x: p.x - 90, y: p.y + 90 });
+    // Three wolves closing in from the dark, held off by the firelight.
+    world.wolves.push(
+      { x: p.x + 300, y: p.y - 160, hp: CONFIG.wolfHealth, biteTimer: 0, flash: 0, howl: 0.2 },
+      { x: p.x - 260, y: p.y - 190, hp: CONFIG.wolfHealth, biteTimer: 0, flash: 0, howl: 0.6 },
+      { x: p.x + 240, y: p.y + 230, hp: 18, biteTimer: 0, flash: 0.1, howl: 0.9 },
+    );
+    world.nightSpawned = true;
+    setMessage(world, 'Night 2 — the wolves are circling. Stay in the firelight!', 8);
+    return world;
   }
-
-  // Build the campfire as soon as the wood and stone are in hand.
-  if (!state.campfire && inv.wood >= CAMPFIRE.wood && inv.stone >= CAMPFIRE.stone) {
-    c.buildFire = true;
-    return c;
+  if (name === 'end') {
+    startGame(world);
+    world.day = 2;
+    world.clock = 84;
+    world.player.hp = 0;
+    world.player.hunger = 8;
+    world.score = 148;
+    world.wolvesDefeated = 2;
+    world.inventory.wood = 1;
+    world.inventory.berry = 2;
+    world.wolves.push(
+      { x: world.player.x + 60, y: world.player.y - 40, hp: CONFIG.wolfHealth, biteTimer: 0, flash: 0, howl: 0.3 },
+      { x: world.player.x - 80, y: world.player.y + 50, hp: CONFIG.wolfHealth, biteTimer: 0, flash: 0, howl: 0.7 },
+    );
+    world.phase = 'over';
+    return world;
   }
-
-  // At night, stay by the fire: it is the only safe ground.
-  const time = state.time;
-  const night = time >= DAY.nightStart;
-  if (night && state.campfire) {
-    const d = dist(p.x, p.y, state.campfire.x, state.campfire.y);
-    if (d > 55) {
-      c.moveX = (state.campfire.x - p.x) / d;
-      c.moveY = (state.campfire.y - p.y) / d;
-      c.aimX = state.campfire.x;
-      c.aimY = state.campfire.y;
-      return c;
-    }
-    return c;
-  }
-
-  // Otherwise gather: the nearest tree, rock or berry bush, in that order of want.
-  let target = null;
-  let targetD = Infinity;
-  let targetKind = '';
-  const consider = (x, y, d, kind) => {
-    if (d < targetD) { targetD = d; target = { x, y }; targetKind = kind; }
-  };
-  if (inv.wood < 6) {
-    for (const t of state.trees) if (!t.stump) consider(t.x, t.y, dist(p.x, p.y, t.x, t.y), 'tree');
-  }
-  if (inv.stone < 4) {
-    for (const r of state.rocks) if (!r.gone) consider(r.x, r.y, dist(p.x, p.y, r.x, r.y), 'rock');
-  }
-  for (const b of state.bushes) {
-    if (b.berries > 0) consider(b.x, b.y, dist(p.x, p.y, b.x, b.y), 'bush');
-  }
-  if (!target) {
-    for (const t of state.trees) if (!t.stump) consider(t.x, t.y, dist(p.x, p.y, t.x, t.y), 'tree');
-    for (const r of state.rocks) if (!r.gone) consider(r.x, r.y, dist(p.x, p.y, r.x, r.y), 'rock');
-  }
-  if (target) {
-    c.aimX = target.x;
-    c.aimY = target.y;
-    if (targetD > REACH) {
-      c.moveX = (target.x - p.x) / targetD;
-      c.moveY = (target.y - p.y) / targetD;
-    } else {
-      c.swing = true;
-    }
-    return c;
-  }
-
-  // Nothing left to gather: drift back to the clearing.
-  const d = dist(p.x, p.y, FIELD.width / 2, 390);
-  if (d > 40) {
-    c.moveX = (FIELD.width / 2 - p.x) / d;
-    c.moveY = (390 - p.y) / d;
-  }
-  return c;
-}
-
-/**
- * The end scene's pilot: play properly through the first day and night, then
- * walk away from the fire in the second night and stand still, so the run ends
- * the way a careless one does.
- */
-function endPilot(state) {
-  const night2 = state.day === 2 && state.time >= DAY.nightStart;
-  if (!night2) return pilot(state);
-  const p = state.player;
-  const c = { moveX: 0, moveY: 0, swing: false, buildFire: false, buildSpike: false, eat: false };
-  const d = dist(p.x, p.y, 120, 640);
-  if (d > 30) {
-    c.moveX = (120 - p.x) / d;
-    c.moveY = (640 - p.y) / d;
-  }
-  return c;
-}
-
-/**
- * Set `world` to the named scene (start, play, night or end; any other name is
- * start) and return the screen to draw over it and the best score to show.
- */
-export function stageShot(name, world) {
-  world.reset();
-  const state = world.state;
-  if (name !== 'play' && name !== 'night' && name !== 'end') {
-    for (let i = 0; i < START_SECONDS / STEP; i += 1) world.step(STEP, { moveX: 0, moveY: 0 });
-    return { screen: SCREEN_TITLE, best: 0, elapsed: START_SECONDS };
-  }
-  const limit = name === 'end' ? END_LIMIT_SECONDS : name === 'night' ? NIGHT_SECONDS : PLAY_LIMIT_SECONDS;
-  const drive = name === 'end' ? endPilot : pilot;
-  // The play scene ends on its best frame: the campfire built, the
-  // "Campfire built!" floater faded (floaters live 1.4 s), and the axe in the
-  // arc of a swing (the swing's second half, when the arc is drawn), so the
-  // shot shows gathering and building at once without text over the player.
-  let fireBuiltAt = -1;
-  let steps = 0;
-  for (let i = 0; i < limit / STEP; i += 1) {
-    world.step(STEP, drive(state));
-    steps = i + 1;
-    if (state.over) break;
-    if (name === 'play') {
-      if (state.campfire && fireBuiltAt < 0) fireBuiltAt = i * STEP;
-      if (fireBuiltAt >= 0 && i * STEP - fireBuiltAt > 1.5 && state.player.swing >= 0 && state.player.swing < 0.12) break;
-    }
-  }
-  // The elapsed simulation time is the scene's fixed clock: the renderer
-  // draws its flicker, bob and shake from it, so the same seed renders the
-  // same pixels every time.
-  const elapsed = steps * STEP;
-  if (state.over) return { screen: SCREEN_OVER, best: state.score, elapsed };
-  return { screen: SCREEN_PLAY, best: state.score, elapsed };
+  // Unknown shot name: fall back to the title scene.
+  world.phase = 'title';
+  return world;
 }

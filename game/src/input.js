@@ -1,97 +1,105 @@
-// Emberwild's input: keyboard and mouse, read once a frame. Movement keys are
-// held; action keys fire once per press. The mouse aims the axe: a click swings
-// toward the point clicked, in world coordinates.
-
-import { FIELD } from './config.js';
-
-export const ACTION_SWING = 1;
-export const ACTION_BUILD_FIRE = 2;
-export const ACTION_BUILD_SPIKE = 4;
-export const ACTION_EAT = 8;
-export const ACTION_CONFIRM = 16;
-export const ACTION_PAUSE = 32;
-
-const MOVE_KEYS = {
-  KeyW: [0, -1], ArrowUp: [0, -1],
-  KeyS: [0, 1], ArrowDown: [0, 1],
-  KeyA: [-1, 0], ArrowLeft: [-1, 0],
-  KeyD: [1, 0], ArrowRight: [1, 0],
-};
+// Emberwild — input. Keyboard state (WASD and arrows, plus action keys) and
+// the mouse aim, translated from screen pixels into world coordinates using
+// the same camera math the renderer uses. Edge-triggered actions (swing,
+// build, trap, eat, pause) are consumed once by main.js.
+import { CONFIG } from './config.js';
 
 export function createInput(canvas) {
-  const held = new Set();
-  let queued = 0;
-  let aim = null;
+  const input = {
+    up: false,
+    down: false,
+    left: false,
+    right: false,
+    aimX: null, // world coordinates of the cursor, or null before it moves
+    aimY: null,
+    swingQueued: false,
+    buildQueued: false,
+    trapQueued: false,
+    eatQueued: false,
+    pauseQueued: false,
+    startQueued: false,
+    restartQueued: false,
+  };
 
-  /** The field's scale and offset inside the canvas, as the renderer draws it. */
-  function transform() {
-    const rect = canvas.getBoundingClientRect();
-    const scale = Math.min(rect.width / FIELD.width, rect.height / FIELD.height);
-    return { scale, ox: (rect.width - FIELD.width * scale) / 2, oy: (rect.height - FIELD.height * scale) / 2, rect };
-  }
-
-  function toWorld(clientX, clientY) {
-    const t = transform();
-    return {
-      x: (clientX - t.rect.left - t.ox) / t.scale,
-      y: (clientY - t.rect.top - t.oy) / t.scale,
-    };
-  }
+  const keyMap = {
+    KeyW: 'up',
+    ArrowUp: 'up',
+    KeyS: 'down',
+    ArrowDown: 'down',
+    KeyA: 'left',
+    ArrowLeft: 'left',
+    KeyD: 'right',
+    ArrowRight: 'right',
+  };
 
   function onKeyDown(event) {
-    if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.code)) event.preventDefault();
+    const field = keyMap[event.code];
+    if (field) {
+      input[field] = true;
+      event.preventDefault();
+      return;
+    }
     if (event.repeat) return;
-    held.add(event.code);
-    if (event.code === 'Space') queued |= ACTION_SWING | ACTION_CONFIRM;
-    else if (event.code === 'KeyE') queued |= ACTION_BUILD_FIRE;
-    else if (event.code === 'KeyF') queued |= ACTION_BUILD_SPIKE;
-    else if (event.code === 'KeyQ') queued |= ACTION_EAT;
-    else if (event.code === 'KeyP' || event.code === 'Escape') queued |= ACTION_PAUSE;
+    switch (event.code) {
+      case 'Space':
+        input.swingQueued = true;
+        input.startQueued = true;
+        event.preventDefault();
+        break;
+      case 'Enter':
+        input.startQueued = true;
+        break;
+      case 'KeyE':
+        input.buildQueued = true;
+        break;
+      case 'KeyF':
+        input.trapQueued = true;
+        break;
+      case 'KeyQ':
+        input.eatQueued = true;
+        break;
+      case 'KeyP':
+        input.pauseQueued = true;
+        break;
+      case 'KeyR':
+        input.restartQueued = true;
+        break;
+      default:
+        break;
+    }
   }
 
   function onKeyUp(event) {
-    held.delete(event.code);
+    const field = keyMap[event.code];
+    if (field) input[field] = false;
   }
 
-  function onPointerDown(event) {
-    aim = toWorld(event.clientX, event.clientY);
-    queued |= ACTION_SWING | ACTION_CONFIRM;
+  function onMouseMove(event) {
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = CONFIG.viewWidth / rect.width;
+    const scaleY = CONFIG.viewHeight / rect.height;
+    input.mouseScreenX = (event.clientX - rect.left) * scaleX;
+    input.mouseScreenY = (event.clientY - rect.top) * scaleY;
   }
 
-  function onPointerMove(event) {
-    aim = toWorld(event.clientX, event.clientY);
+  function onMouseDown(event) {
+    if (event.button !== 0) return;
+    input.swingQueued = true;
+    input.startQueued = true;
   }
 
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
-  canvas.addEventListener('pointerdown', onPointerDown);
-  canvas.addEventListener('pointermove', onPointerMove);
+  canvas.addEventListener('mousemove', onMouseMove);
+  canvas.addEventListener('mousedown', onMouseDown);
+  return input;
+}
 
-  function direction() {
-    let x = 0;
-    let y = 0;
-    for (const code of held) {
-      const d = MOVE_KEYS[code];
-      if (d) {
-        x += d[0];
-        y += d[1];
-      }
-    }
-    const len = Math.hypot(x, y);
-    return len > 0 ? { x: x / len, y: y / len } : { x: 0, y: 0 };
-  }
-
-  function takeActions() {
-    const actions = queued;
-    queued = 0;
-    return actions;
-  }
-
-  function takeAim() {
-    const a = aim;
-    aim = null;
-    return a;
-  }
-
-  return { direction, takeActions, takeAim };
+// Turn the cursor's screen position into world coordinates for aiming.
+export function updateAim(input, player) {
+  if (input.mouseScreenX === undefined) return;
+  const camX = Math.max(0, Math.min(CONFIG.worldWidth - CONFIG.viewWidth, player.x - CONFIG.viewWidth / 2));
+  const camY = Math.max(0, Math.min(CONFIG.worldHeight - CONFIG.viewHeight, player.y - CONFIG.viewHeight / 2));
+  input.aimX = input.mouseScreenX + camX;
+  input.aimY = input.mouseScreenY + camY;
 }
